@@ -113,12 +113,13 @@ brew services start simpool
 ```
 
 Every minute it runs `reap --purge-orphan-runtimes --cold 5m --full-every
-30m --scrub 120`: shut down a free simulator five minutes after its last use
+30m --scrub 120 --purge 5760`: shut down a free simulator five minutes after its last use
 (see [Idle shutdown](#idle-shutdown-five-minutes-and-no-warm-pool)), and
 every 30 minutes also collect the processes of simulators that no longer
 exist and reclaim a slot's generated caches and logs (1.3-1.9GB each,
 measured here) once it has been cold for two hours, without deleting the
-simulator. `reap --max` is on by default, so that half-hourly pass also
+simulator, and delete a slot outright once it has been cold for four days
+(see [Recycling](#recycling-shut-down-scrub-purge)). `reap --max` is on by default, so that half-hourly pass also
 brings any group that has drifted above its slot cap back down to it,
 deleting the excess simulators. Logs to `/tmp/simpool-reap.log` (a
 minute's pass logs only what it did); stop with `brew services stop
@@ -193,6 +194,10 @@ simpool reap [--max N] [--cold D] [--full-every D] [--stuck-after D] [--scrub N]
     doesn't do this on its own exit. Never touches a device whose name
     doesn't start with `SIMPOOL_`, no matter what meta.json says: the
     default device set also holds the user's own simulators.
+
+    --purge N deletes a slot whose simulator has been shut down for N
+    minutes. The Homebrew service passes 5760 (four days; see "Recycling"
+    below for why not fewer).
 
     --scrub N is the step between --cold and --purge: it deletes a cold
     slot's generated caches, logs and temporary files WITHOUT deleting the
@@ -795,8 +800,30 @@ Installed apps, documents, app data and user media are not cleanup
 categories at all and are never passed to anything. `--dry-run` reports
 what each slot would give back without deleting a byte.
 
-The Homebrew service runs `--scrub 120`; `--purge` is still deliberately
-not scheduled (see [Build](#build)).
+The Homebrew service runs `--scrub 120 --purge 5760`: four days cold and the
+slot is deleted, simulator and directory. Before that, nothing scheduled ever
+deleted a slot a repo had stopped using: on 2026-12-10 the pool held 21
+simulators (33 GB) and 14 of its slots had been cold for between 3 and 40
+days; deleting them by hand took the folder to 21 GB.
+
+**Why four days.** The cost of a purge is a re-provision and a different
+simulator, so the threshold has to clear the longest quiet stretch of a normal
+week. Friday evening to Monday morning is about 64 hours and a long weekend
+(Friday evening to Tuesday morning) about 87, so two days would purge every
+slot used only on weekdays, every weekend. Four days (96 hours) clears both
+and still collects the 14 slots above, the youngest of which had been idle
+three days, a day later than two days would have. The slots in use that day had
+last been used one to three hours earlier. The usage history of the deleted
+slots was gone by then, so this rests on the weekly rhythm and that one
+measurement, not on a measured distribution; change it by passing a different
+`--purge` (minutes), or run `reap --purge N --dry-run` to see what a value
+would delete.
+
+**What it never deletes.** It reuses the per-slot path `--scrub` runs on, so
+it never touches a slot whose flock is held, that has a live lease, that is
+quarantined, whose device is still booted, or whose device is not named
+exactly what that slot must own — which excludes every simulator that is not
+`SIMPOOL_`-named, yours included.
 
 ### A clean slot: language, region, appearance, text size
 

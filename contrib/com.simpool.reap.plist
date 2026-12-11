@@ -54,14 +54,27 @@
                              apps. Safe to schedule precisely because it
                              destroys nothing a slot cannot regenerate,
                              which is what separates it from --purge below.
+    --purge 5760             delete the simulator, and its slot directory, of
+                             a slot that has been cold for four days. Without
+                             it nothing ever deletes a slot a repo stopped
+                             using: 14 of them sat 3 to 40 days on the
+                             machine this was written for, 12 GB of disk.
+                             Four days because the longest quiet stretch of a
+                             normal week is a long weekend (~87 hours), and a
+                             slot purged over a weekend returns on Monday as
+                             a different simulator, whose renderer may not be
+                             the one a repo's snapshot baselines were
+                             recorded against. Only ever touches a slot that
+                             is free, unleased, unquarantined, shut down and
+                             whose device is named exactly what that slot
+                             must own: never a simulator that is not
+                             SIMPOOL_-named, and never the user's own.
 
   Deliberately NOT here: --warm, which keeps N simulators booted per group —
   ~1 GB each to save ~12s on a cold lease, the wrong trade on a Mac that is
-  short of memory. Nor --purge (deletes simulators outright by idle time)
-  and --purge-orphans (deletes orphaned devices). Both are destructive to
-  devices rather than to dead processes, and neither should run unattended.
-  --max also deletes devices, but only ones the pool's own declared cap says
-  should never have existed, which is a different kind of decision.
+  short of memory. Nor --purge-orphans, which deletes devices no slot
+  references: it works from a device listing rather than from a slot simpool
+  holds the lock of, so it stays an explicit, human-run decision.
 
   Adjust the simpool path if you did not install via Homebrew: launchd jobs
   inherit PATH=/usr/bin:/bin:/usr/sbin:/sbin, so it must be absolute.
@@ -75,6 +88,7 @@
     <string>--cold</string><string>5m</string>
     <string>--full-every</string><string>30m</string>
     <string>--scrub</string><string>120</string>
+    <string>--purge</string><string>5760</string>
   </array>
   <key>StartInterval</key><integer>60</integer>
   <key>RunAtLoad</key><true/>

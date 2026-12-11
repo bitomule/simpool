@@ -84,6 +84,15 @@ jobs:
             # schedule precisely because it destroys nothing a slot cannot
             # regenerate, which is what separates it from --purge.
             #
+            # --purge 5760 deletes a slot (simulator and directory) once it
+            # has been cold for four days, so slots a repo stopped using
+            # stop piling up: 14 sat 3 to 40 days on one machine, 12 GB.
+            # Four days, not two, because a long weekend is ~87 hours and
+            # a slot purged over a weekend returns on Monday as a different
+            # simulator. Only a free, unleased, unquarantined, shut down
+            # slot whose device is named exactly what it must own: never a
+            # simulator that is not SIMPOOL_-named.
+            #
             # Every minute, --cold 5m shuts down a free simulator five
             # minutes after its last use: each one booted holds ~1 GB of
             # memory, and a cold boot costs ~12s on the next lease. The rest
@@ -97,7 +106,7 @@ jobs:
             # decision, made explicitly with "brew services start simpool",
             # never a side effect of installing a binary.
             service do
-              run [opt_bin/"simpool", "reap", "--purge-orphan-runtimes", "--cold", "5m", "--full-every", "30m", "--scrub", "120"]
+              run [opt_bin/"simpool", "reap", "--purge-orphan-runtimes", "--cold", "5m", "--full-every", "30m", "--scrub", "120", "--purge", "5760"]
               run_type :interval
               interval 60
               log_path "/tmp/simpool-reap.log"

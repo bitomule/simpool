@@ -93,6 +93,15 @@ jobs:
             # slot whose device is named exactly what it must own: never a
             # simulator that is not SIMPOOL_-named.
             #
+            # --purge-bazel-test-sims 6h deletes the BAZEL_TEST_* simulators
+            # the Bazel Apple test runner leaves behind when a run is cut
+            # short: it creates and deletes its simulator within one test
+            # action and Bazel's longest test timeout is an hour, so a
+            # shut-down one six hours old is a leftover (nine, ~20 GB, one to
+            # ten days old, on one machine). Only a shut-down device whose
+            # name starts with BAZEL_TEST_: never a booted one, never a
+            # runtime.
+            #
             # Every minute, --cold 5m shuts down a free simulator five
             # minutes after its last use: each one booted holds ~1 GB of
             # memory, and a cold boot costs ~12s on the next lease. The rest
@@ -106,7 +115,7 @@ jobs:
             # decision, made explicitly with "brew services start simpool",
             # never a side effect of installing a binary.
             service do
-              run [opt_bin/"simpool", "reap", "--purge-orphan-runtimes", "--cold", "5m", "--full-every", "30m", "--scrub", "120", "--purge", "5760"]
+              run [opt_bin/"simpool", "reap", "--purge-orphan-runtimes", "--cold", "5m", "--full-every", "30m", "--scrub", "120", "--purge", "5760", "--purge-bazel-test-sims", "6h"]
               run_type :interval
               interval 60
               log_path "/tmp/simpool-reap.log"

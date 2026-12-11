@@ -72,7 +72,7 @@ Usage:
       lease and device boot state. Same verdict with/acquire/lease
       decide by — see README "Why a slot can be refused".
 
-  simpool reap [--max N] [--cold N] [--stuck-after D] [--purge N] [--prune-runs-after D] [--warm N] [--orphans] [--purge-orphans] [--dry-run]
+  simpool reap [--max N] [--cold N] [--stuck-after D] [--purge N] [--purge-bazel-test-sims D] [--prune-runs-after D] [--warm N] [--orphans] [--purge-orphans] [--dry-run]
       Recycle free+cold slots; never touches one with a live owner or an
       active lease. Also clears expired lease files. --max (on by default)
       deletes the slots a group holds beyond its cap, newest kept: it is

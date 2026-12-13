@@ -151,6 +151,8 @@ func RunLease(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "simpool: slot-%d provisioned (udid %s) in %s\n", slot.Number, slot.Meta.UDID, time.Since(provisionStart).Round(time.Millisecond))
 
+	sweepOwnerless(root, stderr)
+
 	fmt.Fprintln(stdout, slot.Meta.UDID)
 	return 0
 }
@@ -218,6 +220,7 @@ func RunRelease(args []string, stdout, stderr io.Writer) int {
 		if shutdownReleasedQuarantine(root, dir, stdout, stderr) {
 			pool.ReclaimReleasedResidue(root, dir, k)
 		}
+		shutdownReleasedLease(root, dir, stderr)
 		// Dropping the lease is not the same as making the slot available,
 		// and saying only the first while the caller reads it as the second
 		// is what made this command look like it succeeded without changing

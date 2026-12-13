@@ -72,6 +72,7 @@ func acquireAndProvision(device, osVersion string, count, max int, wait time.Dur
 		return nil, "", err
 	}
 
+	sweepOwnerless(root, stderr)
 	return slots, runDir, nil
 }
 
@@ -146,6 +147,7 @@ func releaseAll(slots []*pool.Slot) {
 		// and refuses the reclaim for no reason at all.
 		_ = s.SaveMeta()
 		pool.ReclaimOwnResidue(s)
+		shutdownReleasedSlot(s, os.Stderr)
 		s.Release()
 	}
 }

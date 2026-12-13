@@ -40,6 +40,8 @@ func RunStatus(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	sweepOwnerless(root, stderr)
+
 	tw := tabwriter.NewWriter(stdout, 2, 4, 2, ' ', 0)
 	baseline := pool.BaselinePresentation()
 	fmt.Fprintln(tw, "GROUP\tSLOT\tAVAILABLE\tCAPABILITIES\tLOCALE\tWHY\tLEASE\tDEVICE STATE\tUDID")

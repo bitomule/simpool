@@ -66,6 +66,11 @@ Usage:
       call finds a warm slot instead of paying a cold boot itself. Never
       waits for capacity — a full group is left as-is, not blocked on.
 
+  A simulator nobody holds is shut down as soon as that happens: when a
+  with/acquire hands its slot back or release drops a lease (unless
+  somebody is waiting for a slot of that group), and when with/acquire/
+  lease/preboot/status find one a dead session left booted. Never deletes.
+
   simpool status
       List every slot: whether it can be handed out right now and what
       stands in the way if not (free/busy/leased/quarantined), plus its

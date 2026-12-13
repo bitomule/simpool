@@ -113,21 +113,24 @@ brew services start simpool
 ```
 
 Every minute it runs `reap --purge-orphan-runtimes --cold 5m --full-every
-30m --scrub 120 --purge 5760`: shut down a free simulator five minutes after its last use
+30m --scrub 120 --purge 5760 --purge-bazel-test-sims 6h`: shut down a free simulator five minutes after its last use
 (see [Idle shutdown](#idle-shutdown-five-minutes-and-no-warm-pool)), and
 every 30 minutes also collect the processes of simulators that no longer
 exist and reclaim a slot's generated caches and logs (1.3-1.9GB each,
 measured here) once it has been cold for two hours, without deleting the
 simulator, and delete a slot outright once it has been cold for four days
-(see [Recycling](#recycling-shut-down-scrub-purge)). `reap --max` is on by default, so that half-hourly pass also
+(see [Recycling](#recycling-shut-down-scrub-purge)), and delete the
+`BAZEL_TEST_*` simulators a cut-short Bazel run left shut down for six hours
+(see [Runner leftovers](#runner-leftovers-bazel_test_-simulators)). `reap --max` is on by default, so that half-hourly pass also
 brings any group that has drifted above its slot cap back down to it,
 deleting the excess simulators. Logs to `/tmp/simpool-reap.log` (a
 minute's pass logs only what it did); stop with `brew services stop
 simpool`.
 
-This is not optional housekeeping. `with` deliberately does not shut
-simulators down on exit (see Architecture), so with nothing scheduled the
-only cleanup that ever happens is whatever someone types. Left unscheduled
+This is not optional housekeeping. A slot is shut down when its holder hands
+it back (see [Idle shutdown](#idle-shutdown-five-minutes-and-no-warm-pool)),
+but expired leases, disk reclaim and leftovers of other tools are only
+cleaned by the schedule. Left unscheduled
 on a busy 18 GB workstation, that produced seven pool simulators still
 booted with no holder — four of them idle for 25 to 46 hours — 24 GB of
 swap in use and the disk down to 0.1 GB free. One pass of the service took
@@ -177,7 +180,7 @@ simpool status
     acquisition paths decide by, not a separate opinion — see "Why a
     slot can be refused" below.
 
-simpool reap [--max N] [--cold D] [--full-every D] [--stuck-after D] [--scrub N] [--purge N] [--prune-runs-after D] [--warm N] [--orphans] [--purge-orphans] [--purge-orphan-runtimes] [--disown-poisoned] [--dry-run]
+simpool reap [--max N] [--cold D] [--full-every D] [--stuck-after D] [--scrub N] [--purge N] [--purge-bazel-test-sims D] [--prune-runs-after D] [--warm N] [--orphans] [--purge-orphans] [--purge-orphan-runtimes] [--disown-poisoned] [--dry-run]
     Recycle free+cold slots. A free slot whose previous consumer still has
     a live process attached is reclaimed — killed and shut down — if its
     recorded identity (the process-group leader's own start time) still
@@ -198,6 +201,12 @@ simpool reap [--max N] [--cold D] [--full-every D] [--stuck-after D] [--scrub N]
     --purge N deletes a slot whose simulator has been shut down for N
     minutes. The Homebrew service passes 5760 (four days; see "Recycling"
     below for why not fewer).
+
+    --purge-bazel-test-sims D deletes the BAZEL_TEST_* simulators the Bazel
+    Apple test runner leaves behind when a run is cut short, once they have
+    been shut down for D (the Homebrew service passes 6h). Only a shut-down
+    device whose name starts with BAZEL_TEST_: never a booted one, never a
+    runtime, never a SIMPOOL_ slot. 0 (the default) disables it.
 
     --scrub N is the step between --cold and --purge: it deletes a cold
     slot's generated caches, logs and temporary files WITHOUT deleting the
@@ -730,7 +739,8 @@ keeps its slot for its 10-minute TTL after the last command, so MAV's hot
 loop never sees this. What five minutes covers is the gap between two `with`
 runs — consecutive Bazel test targets, an agent's edit-build-test cycle —
 while bounding the worst case at ~1 GB for 5-6 minutes instead of 60-90.
-Change it with `--cold` (`5m`, `90s`; a bare number is still minutes) or,
+Today it applies to the slots a lease left behind (see "Without waiting for
+the schedule" below); change it with `--cold` (`5m`, `90s`; a bare number is still minutes) or,
 when the flag is not passed, `SIMPOOL_IDLE_SHUTDOWN`.
 
 **Why every minute.** `--cold` is only as precise as the schedule that runs
@@ -739,6 +749,21 @@ it. `--full-every 30m` keeps the expensive passes (`--max`, `--warm`,
 half-hour cadence, and a pass without them lists the device set once
 instead of once per slot, which is what made it cheap enough to run every
 minute.
+
+**Without waiting for the schedule.** A slot nobody holds is also shut down
+the moment that becomes true, with no timer:
+
+- a `with`/`acquire` hands its slot back, or `simpool release` drops a lease;
+- `with`, `acquire`, `lease`, `preboot` or `status` find a slot that a session
+  which died left booted.
+
+"Nobody holds it" means: flock free, no `lease.json` at all (an expired one
+stays with `--cold`), not quarantined, the device carries the slot's own
+name, and it was not booted on purpose by `preboot` or `--warm`. While
+another process waits for a slot of the group (`waiting.<pid>` in the group
+directory) nothing in it is shut down: the slot is about to be taken. The
+price is that back-to-back `with` runs with nobody queued now pay a cold boot.
+It only ever shuts down. `--cold` remains for expired leases.
 
 **What it never does.** It never touches a slot whose flock is held or that
 has a live lease, never deletes a simulator (it only calls `simctl
@@ -824,6 +849,33 @@ it never touches a slot whose flock is held, that has a live lease, that is
 quarantined, whose device is still booted, or whose device is not named
 exactly what that slot must own — which excludes every simulator that is not
 `SIMPOOL_`-named, yours included.
+
+### Runner leftovers: BAZEL_TEST_ simulators
+
+Bazel's own Apple test runner (rules_apple) creates a simulator named
+`BAZEL_TEST_<device>_<runtime>_<hash>` for a test action and deletes it when
+the action ends. An action that is cut short never deletes it, and nothing
+else does: on 2026-12-11 nine of them (~20 GB, one to ten days old) sat shut
+down on one machine. They are not pool slots, so none of the passes above
+sees them.
+
+`reap --purge-bazel-test-sims 6h` deletes the ones that have been shut down
+for six hours or more. Six hours because a runner creates and deletes its
+simulator within one action, and the longest test timeout Bazel offers
+(`eternal`) is one hour: a shut-down simulator six times older than any run
+can be is a leftover. The age is that of the device's `device.plist`, which
+simctl rewrites on every boot and shutdown (the files under `data/` are no
+use: a booted simulator keeps writing there).
+
+It only deletes a device that is shut down, whose name starts with
+`BAZEL_TEST_`, and whose age it could read; it checks the state again just
+before deleting, and never deletes a runtime. A booted one is never touched:
+a test may be using it. `--dry-run` lists what it would delete.
+
+Pointing the Apple tests of a repo at simpool's runner
+(`bazel/simpool_ios_test_runner.bzl`) instead of rules_apple's own removes
+the cause: its simulator is a pool slot, with a lease, `--cold` and `--purge`.
+This purge is the safety net until a repo does.
 
 ### A clean slot: language, region, appearance, text size
 
@@ -1628,38 +1680,14 @@ Recovery happens in two places:
    recovery for every slot it walks, on top of its other jobs (stuck-`with`
    cleanup, lease expiry, `--cold`/`--purge`).
 
-**Deliberately out of scope: no automatic exit-time sweep.** An earlier
-version of this feature also wired a group-wide sweep into `with`'s and
-`release`'s exit paths, to reclaim other orphans and shut down long-idle
-simulators as a side effect of ordinary usage. It was cut before shipping:
-checking whether a slot is safe to shut down cheaply (`kill(-pgid, 0)`,
-microseconds) is not the same question as checking whether it's safe by
-the fuller `LiveConsumers` scan (a live process referencing the UDID with
-no recorded pgid — the healthy state for an actively-leased slot, not an
-orphan), and that fuller scan is expensive enough (~8.5s measured against
-a single booted iOS 26.3 simulator, all fork/exec overhead —
-see `internal/procs.Descendants`) that fanning it out across a whole group
-on every single `with`/Bazel test action's exit is the wrong trade: real
-cost on the hot path for a benefit (idle-simulator shutdown) `simpool reap
---cold N` already provides on its own schedule. Shutting down an
-otherwise-idle simulator stays `reap`'s job — schedule it (cron/launchd) if
-you want that automatic; nothing about acquisition-time recovery depends
-on it.
-
-A second, separate attempt at automatic idle cleanup was tried and cut
-too: acquiring a slot briefly shut down *other*, idle sibling slots in the
-same group as a side effect, on the theory that an expired lease reliably
-proves nobody's using that sibling. That theory was false exactly where it
-mattered — the TTL keepalive it leaned on only runs on MAV's `run` path,
-never on the one-shot `tap`/`swipe`/`ui-tree` commands the sweep actually
-had to reason about (see "MAV in the hot loop" above) — so an expired
-lease only proved no command had run in the last few minutes, which is
-routine in an agent's tool loop, not evidence of absence. With several
-repos sharing one group, an ordinary Bazel test action could shut down a
-live session's simulator this way, costing the next command a ~110s cold
-boot and its app's installed state. Removed for the same reason as the
-exit-time sweep above: `simpool reap --cold N`, run explicitly, is the
-only path that ever shuts down an idle simulator.
+**Exit-time shutdown is deliberately narrow.** An earlier version swept a
+group's siblings from `with`'s and `release`'s exit paths and, on the theory
+that an expired lease proves nobody is there, shut down live sessions'
+simulators: the TTL keepalive only runs on MAV's `run` path, not on the
+one-shot `tap`/`swipe`/`ui-tree` commands (see "MAV in the hot loop" above).
+It also relied on the `LiveConsumers` scan (~8.5s per booted simulator).
+Today's shutdown uses neither: it acts only on a free flock with no
+`lease.json` at all. See [Idle shutdown](#idle-shutdown-five-minutes-and-no-warm-pool).
 
 **One further, deliberate scope limit** on recovery itself:
 `VerifyConsumerIdentity` only ever re-identifies the process-group
@@ -2005,9 +2033,9 @@ orphans clean, which is the failure mode that hides rather than shouts;
 `TestSimRuntimeProcesses_Live` exists to catch exactly that, because no
 amount of mocked `ps` output can.
 
-Nothing runs `reap` on its own — `with` deliberately does not shut simulators
-down on exit — so with nothing scheduled, the only cleanup that ever happens
-is whatever someone types by hand. That is the other half of how 452 orphans
+Nothing runs `reap` on its own, and shutting down a slot as it is handed back
+never deletes anything, so with nothing scheduled the only disk cleanup that
+ever happens is whatever someone types by hand. That is the other half of how 452 orphans
 reached 18 days old, and of how seven pool simulators were later found still
 booted with no holder, four of them idle for 25 to 46 hours, with 24 GB of
 swap in use.

@@ -171,5 +171,6 @@ func RunPreboot(args []string, stdout, stderr io.Writer) int {
 	if warmed < *count {
 		fmt.Fprintf(stdout, "preboot: warmed %d/%d requested slot(s) for %s\n", warmed, *count, pool.GroupName(*device, *osVersion))
 	}
+	sweepOwnerless(root, stderr)
 	return 0
 }

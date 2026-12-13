@@ -54,7 +54,7 @@ func RunReap(args []string, stdout, stderr io.Writer) int {
 	defaultCold, coldErr := defaultIdleShutdown()
 	cold := idleDuration(defaultCold)
 	fs.Var(&cold, "cold", "how long a free slot's simulator may sit idle (since last use) before it is shut down: minutes (60) or a duration (5m, 90s); 0 (the default) shuts down every free simulator however recently it was used (env "+EnvIdleShutdown+"). Never deletes the simulator, never touches a slot that is held or under a live lease, and leaves alone the slots --warm keeps")
-	fullEvery := fs.Duration("full-every", 0, "run the expensive passes (--max, --warm, --scrub, --purge, orphans, ghosts, orphaned runtimes) only if the last full pass was at least this long ago; the per-slot idle shutdown runs every time. Lets a schedule run reap every minute. 0 (default) makes every run a full pass")
+	fullEvery := fs.Duration("full-every", 0, "run the expensive passes (--max, --warm, --scrub, --purge, --purge-bazel-test-sims, orphans, ghosts, orphaned runtimes) only if the last full pass was at least this long ago; the per-slot idle shutdown runs every time. Lets a schedule run reap every minute. 0 (default) makes every run a full pass")
 	stuckAfter := fs.Duration("stuck-after", 3*time.Minute, "minimum time a `with` holder must have had zero live children before it is considered stuck (not just mid-provisioning) and killed")
 	purgeMinutes := fs.Int("purge", 0, "minutes a slot must have been shut down (already cold) before its simulator is deleted outright, reclaiming disk; 0 disables purging")
 	pruneRunsAfter := fs.Duration("prune-runs-after", 24*time.Hour, "delete a free slot's run directories older than this")
@@ -67,6 +67,7 @@ func RunReap(args []string, stdout, stderr io.Writer) int {
 	orphans := fs.Bool("orphans", false, "scan the default device set for pool-named simulators no slot under this pool root currently references (e.g. left behind by a purged slot directory, or by a different/vanished pool root — see the RootTag doc comment) and report them. Read-only by itself; combine with --purge-orphans to actually delete what it finds")
 	purgeOrphans := fs.Bool("purge-orphans", false, "delete the orphaned devices --orphans finds, after verifying no live process still references each one. Implies --orphans. Still respects --dry-run for a preview")
 	purgeOrphanRuntimes := fs.Bool("purge-orphan-runtimes", false, "kill the still-running processes of simulators that no longer exist. Deleting a booted device does not stop the userland it booted: its launchd_sim tree is reparented to launchd and runs forever (measured here: 452 processes across 19 deleted devices, oldest 18 days, the machine paging itself to a standstill). Every `simpool reap` already REPORTS these; this flag is what kills them. Only ever touches processes whose device is absent from a device listing that succeeded and returned other devices — never one belonging to a live device, and nothing at all if that listing could not be trusted. Respects --dry-run")
+	purgeBazelTestSimsAge := fs.Duration("purge-bazel-test-sims", 0, "delete the BAZEL_TEST_* simulators the Bazel Apple test runner leaves behind when a run is cut short, once they have been shut down this long (6h for the scheduled service: a runner creates and deletes its simulator within one action, so one that old is a leftover). Only a shut-down device whose name starts with BAZEL_TEST_, never a booted one and never a runtime; runs with the other full-pass steps. 0 disables it. Respects --dry-run")
 	pruneGhosts := fs.Bool("prune-ghosts", true, "remove slots `status` would show as missing for good: their simulator no longer exists or is unavailable, or no installed runtime provides their group's OS any more. A slot's own unavailable simulator is deleted with it; nothing outside the pool is touched, and simpool never deletes a runtime (`simpool doctor` lists the unused ones with the command to remove each). Skips slots that are held, leased or quarantined, and does nothing if the device or runtime listing could not be read. On by default, like --max, because no acquisition can ever use such a slot again. Respects --dry-run")
 	staleAfter := fs.Duration("stale-after", DefaultStaleAfter, "a group not used for this long is no longer kept warm by --warm: its warm slot would be a running simulator nobody asked for, and would keep its runtime looking needed to `simpool doctor` forever")
 	if err := fs.Parse(args); err != nil {
@@ -166,6 +167,8 @@ func RunReap(args []string, stdout, stderr io.Writer) int {
 	if *orphans || *purgeOrphans {
 		reapOrphans(root, *purgeOrphans, *dryRun, stdout, stderr)
 	}
+
+	purgeBazelTestSims(*purgeBazelTestSimsAge, *dryRun, stdout, stderr)
 
 	// Unconditional, unlike --orphans. A deleted device's surviving userland
 	// belongs to no slot and no pool root, so no flag a caller happens to

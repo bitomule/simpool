@@ -70,6 +70,20 @@
                              must own: never a simulator that is not
                              SIMPOOL_-named, and never the user's own.
 
+    --purge-bazel-test-sims 6h
+                             delete the BAZEL_TEST_* simulators the Bazel
+                             Apple test runner leaves behind when a run is
+                             cut short, once they have been shut down for
+                             six hours. A runner creates its simulator and
+                             deletes it within the same test action, and
+                             Bazel's longest test timeout is one hour, so a
+                             shut-down one that old is a leftover: nine of
+                             them (~20 GB, one to ten days old) piled up on
+                             the machine this was written for. Only a
+                             device that is shut down and whose name starts
+                             with BAZEL_TEST_; never a booted one, never a
+                             runtime, never anything else.
+
   Deliberately NOT here: --warm, which keeps N simulators booted per group —
   ~1 GB each to save ~12s on a cold lease, the wrong trade on a Mac that is
   short of memory. Nor --purge-orphans, which deletes devices no slot
@@ -89,6 +103,7 @@
     <string>--full-every</string><string>30m</string>
     <string>--scrub</string><string>120</string>
     <string>--purge</string><string>5760</string>
+    <string>--purge-bazel-test-sims</string><string>6h</string>
   </array>
   <key>StartInterval</key><integer>60</integer>
   <key>RunAtLoad</key><true/>

@@ -187,10 +187,19 @@ func AcquireSlots(root, device, osVersion string, count, max int, waitTimeout ti
 	start := time.Now()
 	deadline := start.Add(waitTimeout)
 	nextNotice := start.Add(firstWaitNotice)
+	var stopWaiting func()
+	defer func() {
+		if stopWaiting != nil {
+			stopWaiting()
+		}
+	}()
 	for {
 		slots, err := tryAcquireSlots(root, device, osVersion, count, max)
 		if !errors.Is(err, ErrAtCapacity) {
 			return slots, err
+		}
+		if waitTimeout > 0 && stopWaiting == nil {
+			stopWaiting = markWaiting(GroupDir(root, device, osVersion))
 		}
 		if waitTimeout > 0 && !time.Now().After(deadline) && !time.Now().Before(nextNotice) {
 			// The refusal this loop is sitting on already enumerates, slot

@@ -220,6 +220,10 @@ func enforceWarmFloor(root, groupDir string, warmCap int, dryRun bool, stdout, s
 			_ = lock.Release()
 			continue
 		}
+		meta.Mode = bootedOnPurposeMode
+		if err := pool.WriteMeta(dir, meta); err != nil {
+			fmt.Fprintf(stderr, "reap %s: --warm floor: marking the slot as kept booted: %v\n", label, err)
+		}
 		_ = lock.Release()
 		missing--
 

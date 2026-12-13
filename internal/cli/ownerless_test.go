@@ -350,3 +350,28 @@ func TestRunPreboot_ShutsDownASlotNobodyHoldsAndKeepsWhatItWarms(t *testing.T) {
 		t.Fatalf("preboot must shut down the orphaned slot and leave the held one, shut=%v\n%s", f.shut, stderr.String())
 	}
 }
+
+func TestAcquireAndProvision_ShutsDownASlotNobodyHoldsOnItsWayIn(t *testing.T) {
+	f, root, slots := twoHeldSlots(t)
+	slots[0].Release()
+	t.Setenv(pool.EnvPoolHome, root)
+	origProvision := provisionForAcquire
+	t.Cleanup(func() { provisionForAcquire = origProvision })
+	provisionForAcquire = func(*pool.Slot, string, string, string) error { return nil }
+
+	var stderr bytes.Buffer
+	mine, runDir, err := acquireAndProvision("OtherDevice", "1.0", 1, 1, 0, "test", "with", &stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, s := range mine {
+			s.Release()
+		}
+		_ = os.RemoveAll(runDir)
+	})
+
+	if len(f.shut) != 1 || f.shut[0] != "held-udid-0" {
+		t.Fatalf("with must shut down the orphaned slot and leave the held one, shut=%v\n%s", f.shut, stderr.String())
+	}
+}

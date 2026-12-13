@@ -11,6 +11,8 @@ import (
 	"github.com/bitomule/simpool/internal/pool"
 )
 
+var provisionForAcquire = pool.EnsureProvisioned
+
 // acquireAndProvision locks `count` slots (never more than `max` resident
 // for the device+OS group, waiting up to waitTimeout if the group is
 // already at capacity) and makes sure each has a booted simulator ready to
@@ -59,7 +61,7 @@ func acquireAndProvision(device, osVersion string, count, max int, wait time.Dur
 		// equal it (Lease.Alive() requires a non-empty Key), so the
 		// substance-mismatch guard's "is this MY lease" check can never
 		// accidentally match someone else's.
-		if err := pool.EnsureProvisioned(s, ownerCmd, mode, ""); err != nil {
+		if err := provisionForAcquire(s, ownerCmd, mode, ""); err != nil {
 			release()
 			return nil, "", fmt.Errorf("slot %s: %w", s.Dir, err)
 		}

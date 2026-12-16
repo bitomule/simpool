@@ -765,6 +765,8 @@ directory) nothing in it is shut down: the slot is about to be taken. The
 price is that back-to-back `with` runs with nobody queued now pay a cold boot.
 It only ever shuts down. `--cold` remains for expired leases.
 
+**Keeping simulators booted.** `SIMPOOL_KEEP_BOOTED=1` turns both shutdowns above off: a slot handed back, or found without a holder, stays booted. Use it where memory is not the constraint, for example a CI runner that is thrown away after the build, so consecutive `with` runs (one per Bazel test target) reuse a booted simulator instead of paying the cold boot each time. It does not change the scheduled `reap --cold`, which only runs where somebody installed it.
+
 **What it never does.** It never touches a slot whose flock is held or that
 has a live lease, never deletes a simulator (it only calls `simctl
 shutdown`), and never touches a runtime.

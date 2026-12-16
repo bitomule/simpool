@@ -174,3 +174,104 @@ func TestSimctlTimeout_IgnoresMalformedOverride(t *testing.T) {
 		t.Fatalf("simctlTimeout() = %s, want default %s for a non-positive override", got, DefaultSimctlTimeout)
 	}
 }
+
+// fixtureRuntimesJSON is a trimmed `simctl list runtimes -j` from a machine
+// that has several platforms at the same version, tvOS and watchOS listed
+// before iOS, as a CI image does.
+const fixtureRuntimesJSON = `{
+  "runtimes": [
+    {
+      "identifier": "com.apple.CoreSimulator.SimRuntime.tvOS-26-4",
+      "platform": "tvOS",
+      "version": "26.4",
+      "isAvailable": true,
+      "supportedDeviceTypes": [
+        {"name": "Apple TV 4K (3rd generation)", "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-TV-4K-3rd-generation-4K"}
+      ]
+    },
+    {
+      "identifier": "com.apple.CoreSimulator.SimRuntime.watchOS-26-4",
+      "platform": "watchOS",
+      "version": "26.4",
+      "isAvailable": true,
+      "supportedDeviceTypes": []
+    },
+    {
+      "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-4",
+      "platform": "iOS",
+      "version": "26.4",
+      "isAvailable": true,
+      "supportedDeviceTypes": [
+        {"name": "iPhone 11", "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-11"}
+      ]
+    },
+    {
+      "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-3",
+      "version": "26.3.1",
+      "isAvailable": true,
+      "supportedDeviceTypes": [
+        {"name": "iPhone 11", "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-11"}
+      ]
+    }
+  ]
+}`
+
+func withFakeRuntimes(t *testing.T) {
+	t.Helper()
+	withFakeRunContext(t, func(ctx context.Context, args ...string) ([]byte, error) {
+		return []byte(fixtureRuntimesJSON), nil
+	})
+}
+
+// A version shared with tvOS and watchOS must resolve to the iOS runtime,
+// whatever order simctl lists them in.
+func TestResolveRuntime_IgnoresNonIOSRuntimesOfTheSameVersion(t *testing.T) {
+	withFakeRuntimes(t)
+
+	runtimeID, deviceTypeID, err := ResolveRuntime("iPhone 11", "26.4")
+	if err != nil {
+		t.Fatalf("ResolveRuntime: %v", err)
+	}
+	if runtimeID != "com.apple.CoreSimulator.SimRuntime.iOS-26-4" {
+		t.Errorf("runtimeID = %q, want the iOS runtime", runtimeID)
+	}
+	if deviceTypeID != "com.apple.CoreSimulator.SimDeviceType.iPhone-11" {
+		t.Errorf("deviceTypeID = %q", deviceTypeID)
+	}
+}
+
+func TestResolveRuntimeVersion_IgnoresNonIOSRuntimesOfTheSameVersion(t *testing.T) {
+	withFakeRuntimes(t)
+
+	identifier, version, err := ResolveRuntimeVersion("26.4")
+	if err != nil {
+		t.Fatalf("ResolveRuntimeVersion: %v", err)
+	}
+	if identifier != "com.apple.CoreSimulator.SimRuntime.iOS-26-4" || version != "26.4" {
+		t.Errorf("got %q %q, want the iOS 26.4 runtime", identifier, version)
+	}
+}
+
+// A runtime without a platform field is still read as iOS from its
+// identifier, and a prefix match ("26.3" for 26.3.1) still works.
+func TestResolveRuntime_ReadsPlatformFromIdentifierWhenFieldIsMissing(t *testing.T) {
+	withFakeRuntimes(t)
+
+	runtimeID, _, err := ResolveRuntime("iPhone 11", "26.3")
+	if err != nil {
+		t.Fatalf("ResolveRuntime: %v", err)
+	}
+	if runtimeID != "com.apple.CoreSimulator.SimRuntime.iOS-26-3" {
+		t.Errorf("runtimeID = %q", runtimeID)
+	}
+}
+
+func TestResolveRuntime_FailsWhenOnlyOtherPlatformsHaveTheVersion(t *testing.T) {
+	withFakeRunContext(t, func(ctx context.Context, args ...string) ([]byte, error) {
+		return []byte(`{"runtimes":[{"identifier":"com.apple.CoreSimulator.SimRuntime.tvOS-26-4","platform":"tvOS","version":"26.4","isAvailable":true,"supportedDeviceTypes":[]}]}`), nil
+	})
+
+	if _, _, err := ResolveRuntime("iPhone 11", "26.4"); err == nil {
+		t.Fatal("ResolveRuntime resolved a tvOS runtime for an iPhone")
+	}
+}

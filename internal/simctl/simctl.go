@@ -23,7 +23,11 @@ import (
 
 // Runtime describes one entry from `simctl list runtimes -j`.
 type Runtime struct {
-	Identifier  string `json:"identifier"`
+	Identifier string `json:"identifier"`
+	// Platform is simctl's own platform name for the runtime ("iOS",
+	// "tvOS", "watchOS", "xrOS"). Older Xcodes may omit it; isIOS then
+	// reads the platform out of Identifier.
+	Platform    string `json:"platform"`
 	Version     string `json:"version"`
 	IsAvailable bool   `json:"isAvailable"`
 	DeviceTypes []struct {
@@ -49,7 +53,7 @@ func ListRuntimes() ([]Runtime, error) {
 	return doc.Runtimes, nil
 }
 
-// ResolveRuntime finds an available runtime whose version matches
+// ResolveRuntime finds an available iOS runtime whose version matches
 // osVersion, either exactly or as a prefix (e.g. "26.3" matches "26.3.1").
 // It also resolves the device type identifier for device within that
 // runtime's supported device types.
@@ -66,7 +70,7 @@ func ResolveRuntime(device, osVersion string) (runtimeID, deviceTypeID string, e
 	return "", "", fmt.Errorf("runtime %s does not support device type %q", best.Identifier, device)
 }
 
-// ResolveRuntimeVersion finds an available runtime whose version matches
+// ResolveRuntimeVersion finds an available iOS runtime whose version matches
 // osVersion the same way ResolveRuntime does, but without also resolving a
 // device type. Callers that need to compare a *resolved* runtime identifier
 // against a device's actual RuntimeID (see the substance check in
@@ -80,6 +84,16 @@ func ResolveRuntimeVersion(osVersion string) (identifier, version string, err er
 	return best.Identifier, best.Version, nil
 }
 
+// isIOS reports whether r is an iOS runtime. Every simulator simpool leases
+// is an iPhone or iPad, and OS versions are shared across platforms (iOS 26.4
+// and tvOS 26.4 are both "26.4"), so a version alone does not name a runtime.
+func (r Runtime) isIOS() bool {
+	if r.Platform != "" {
+		return r.Platform == "iOS"
+	}
+	return strings.Contains(r.Identifier, ".SimRuntime.iOS-")
+}
+
 func resolveRuntimeByVersion(osVersion string) (*Runtime, error) {
 	runtimes, err := ListRuntimes()
 	if err != nil {
@@ -88,7 +102,7 @@ func resolveRuntimeByVersion(osVersion string) (*Runtime, error) {
 	var best *Runtime
 	for i := range runtimes {
 		r := &runtimes[i]
-		if !r.IsAvailable {
+		if !r.IsAvailable || !r.isIOS() {
 			continue
 		}
 		if r.Version == osVersion || strings.HasPrefix(r.Version, osVersion+".") {

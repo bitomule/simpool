@@ -375,3 +375,38 @@ func TestAcquireAndProvision_ShutsDownASlotNobodyHoldsOnItsWayIn(t *testing.T) {
 		t.Fatalf("with must shut down the orphaned slot and leave the held one, shut=%v\n%s", f.shut, stderr.String())
 	}
 }
+
+func TestReleaseAll_LeavesTheSimulatorBootedWhenKeepBootedIsSet(t *testing.T) {
+	t.Setenv(EnvKeepBooted, "1")
+	f, _, slots := twoHeldSlots(t)
+
+	releaseAll([]*pool.Slot{slots[0]})
+
+	if len(f.shut) != 0 {
+		t.Fatalf("with %s=1 a released slot keeps its simulator booted for the next run, shut=%v", EnvKeepBooted, f.shut)
+	}
+}
+
+func TestSweepOwnerless_LeavesTheOrphanedSlotBootedWhenKeepBootedIsSet(t *testing.T) {
+	t.Setenv(EnvKeepBooted, "1")
+	f, root, slots := twoHeldSlots(t)
+	slots[0].Release()
+
+	var stderr bytes.Buffer
+	sweepOwnerless(root, &stderr)
+
+	if len(f.shut) != 0 {
+		t.Fatalf("with %s=1 the sweep must not shut anything down, shut=%v", EnvKeepBooted, f.shut)
+	}
+}
+
+func TestReleaseAll_ShutsDownWhenKeepBootedIsNotExactlyOne(t *testing.T) {
+	t.Setenv(EnvKeepBooted, "0")
+	f, _, slots := twoHeldSlots(t)
+
+	releaseAll([]*pool.Slot{slots[0]})
+
+	if len(f.shut) != 1 {
+		t.Fatalf("only %s=1 keeps simulators booted, shut=%v", EnvKeepBooted, f.shut)
+	}
+}

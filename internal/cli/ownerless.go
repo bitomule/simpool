@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 
 	"github.com/bitomule/simpool/internal/pool"
@@ -22,9 +23,23 @@ import (
 // expired one is not proof that nobody is driving the slot: that stays with
 // `--cold`), it is not quarantined, and the device is the slot's own.
 
+// EnvKeepBooted turns the shutdown of free simulators off when set to 1: a
+// machine with memory to spare, such as a CI runner that is discarded after the
+// build, keeps released simulators booted so the next `with` skips the cold boot
+// (about 12s on a quiet Mac, more on a loaded one). The scheduled `reap --cold`
+// is not affected: it only runs where somebody installed it.
+const EnvKeepBooted = "SIMPOOL_KEEP_BOOTED"
+
+func keepBooted() bool {
+	return os.Getenv(EnvKeepBooted) == "1"
+}
+
 // shutdownIfOwnerless shuts down dir's simulator when nobody holds it.
 // The caller must hold dir's flock. Reports whether it shut one down.
 func shutdownIfOwnerless(root, dir string, n int, stderr io.Writer) bool {
+	if keepBooted() {
+		return false
+	}
 	groupDir := filepath.Dir(dir)
 	label := filepath.Base(groupDir) + "/" + filepath.Base(dir)
 
@@ -85,6 +100,9 @@ func shutdownReleasedLease(root, dir string, stderr io.Writer) {
 // the ones a session that died left booted, whose flock the kernel already
 // released. One device listing serves the whole pass.
 func sweepOwnerless(root string, stderr io.Writer) {
+	if keepBooted() {
+		return
+	}
 	groups, err := pool.ListGroupDirs(root)
 	if err != nil || len(groups) == 0 {
 		return

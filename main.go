@@ -66,10 +66,10 @@ Usage:
       call finds a warm slot instead of paying a cold boot itself. Never
       waits for capacity — a full group is left as-is, not blocked on.
 
-  A simulator nobody holds is shut down as soon as that happens: when a
-  with/acquire hands its slot back or release drops a lease (unless
-  somebody is waiting for a slot of that group), and when with/acquire/
-  lease/preboot/status find one a dead session left booted. Never deletes.
+  A simulator nobody holds is shut down once it has been free for
+  SIMPOOL_RELEASE_GRACE (60s by default; 0 shuts it down on hand-back),
+  unless somebody is waiting for a slot of that group: with/acquire/lease/
+  preboot/status and every reap check. Never deletes.
 
   simpool status
       List every slot: whether it can be handed out right now and what

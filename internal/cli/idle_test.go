@@ -232,6 +232,7 @@ func poolRootFor(t *testing.T) string {
 }
 
 func TestRunReap_FastPassShutsDownIdleSlotsAndLogsOnlyWhatItDid(t *testing.T) {
+	t.Setenv(EnvReleaseGrace, "1h")
 	root := poolRootFor(t)
 	f, groupDir := idlePool(t, root, 10*time.Minute, time.Minute)
 	if err := os.MkdirAll(pool.SlotDir(groupDir, 2), 0o755); err != nil {
@@ -335,5 +336,30 @@ func TestDefaultIdleShutdown_ComesFromTheEnvironment(t *testing.T) {
 	t.Setenv(EnvIdleShutdown, "soon")
 	if _, err := defaultIdleShutdown(); err == nil {
 		t.Fatal("a value reap cannot read must fail loudly, not silently fall back to another idle time")
+	}
+}
+
+func TestRunReap_ShutsDownASlotNobodyHeldForTheGraceWithoutWaitingForCold(t *testing.T) {
+	root := poolRootFor(t)
+	f, _ := idlePool(t, root, 2*time.Minute, 10*time.Second)
+	if err := stampFullPass(root, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	_, errOut := runReap(t, "--cold", "5m", "--full-every", "30m")
+
+	if len(f.shut) != 1 || f.shut[0] != "idle-udid-a" {
+		t.Fatalf("the scheduled reap shuts down the slot free for 2m (past the %s grace) and keeps the one free for 10s, shut=%v\n%s", DefaultReleaseGrace, f.shut, errOut)
+	}
+}
+
+func TestRunReap_DryRunShutsDownNothingNobodyHolds(t *testing.T) {
+	root := poolRootFor(t)
+	f, _ := idlePool(t, root, 2*time.Minute)
+
+	runReap(t, "--dry-run", "--max", "0", "--prune-ghosts=false")
+
+	if len(f.shut) != 0 {
+		t.Fatalf("--dry-run must not shut anything down, shut=%v", f.shut)
 	}
 }

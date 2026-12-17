@@ -5,15 +5,18 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/bitomule/simpool/internal/pool"
 )
 
-// A simulator nobody holds is shut down the moment that becomes true, not
-// when a schedule next looks: a session handing its slot back (releaseAll,
-// `simpool release`), and any simpool command that starts or is asked for
-// the pool's state (sweepOwnerless) and finds a slot whose holder died
-// without handing it back.
+// A simulator nobody holds is shut down once it has been free for the
+// release grace (SIMPOOL_RELEASE_GRACE, 60s by default), not when a schedule
+// next looks: any simpool command that starts or is asked for the pool's
+// state (sweepOwnerless), and every scheduled `reap`, shuts down the slots
+// nobody has held for that long. Handing a slot back (releaseAll, `simpool
+// release`) shuts nothing down, so the next `with` of a Bazel run reuses
+// the booted simulator. With a grace of 0 the hand-back itself shuts down.
 //
 // This only ever shuts a simulator down. Deleting stays with `reap --purge`.
 //
@@ -34,8 +37,33 @@ func keepBooted() bool {
 	return os.Getenv(EnvKeepBooted) == "1"
 }
 
-// shutdownIfOwnerless shuts down dir's simulator when nobody holds it.
-// The caller must hold dir's flock. Reports whether it shut one down.
+// EnvReleaseGrace is how long a simulator nobody holds stays booted after
+// its last use: minutes (2) or a duration (60s, 2m), like --cold. 0 shuts it
+// down the moment it is handed back.
+const EnvReleaseGrace = "SIMPOOL_RELEASE_GRACE"
+
+// DefaultReleaseGrace covers the gap between two test targets of one Bazel
+// run, a few seconds when they are already built, without holding ~1 GB per
+// simulator for minutes after the run ends.
+const DefaultReleaseGrace = 60 * time.Second
+
+// releaseGrace resolves EnvReleaseGrace. A value that does not parse falls
+// back to the default: a typo must not turn into shutting everything down.
+func releaseGrace() time.Duration {
+	v := os.Getenv(EnvReleaseGrace)
+	if v == "" {
+		return DefaultReleaseGrace
+	}
+	d, err := parseIdleDuration(v)
+	if err != nil {
+		return DefaultReleaseGrace
+	}
+	return d
+}
+
+// shutdownIfOwnerless shuts down dir's simulator when nobody holds it and
+// nobody has used it for the release grace. The caller must hold dir's
+// flock. Reports whether it shut one down.
 func shutdownIfOwnerless(root, dir string, n int, stderr io.Writer) bool {
 	if keepBooted() {
 		return false
@@ -50,6 +78,10 @@ func shutdownIfOwnerless(root, dir string, n int, stderr io.Writer) bool {
 	if meta.UDID == "" || meta.Mode == bootedOnPurposeMode || pool.CheckPoison(meta).Poisoned() {
 		return false
 	}
+	free := reapNow().Sub(meta.LastUsed)
+	if grace := releaseGrace(); grace > 0 && free < grace {
+		return false
+	}
 	entry, found, err := findDevice(meta.UDID)
 	if err != nil || !found || entry.State != "Booted" {
 		return false
@@ -61,7 +93,11 @@ func shutdownIfOwnerless(root, dir string, n int, stderr io.Writer) bool {
 		fmt.Fprintf(stderr, "simpool: shutting down %s (%s): %v\n", label, meta.UDID, err)
 		return false
 	}
-	fmt.Fprintf(stderr, "simpool: shut down %s (%s): nothing holds it\n", label, meta.UDID)
+	if meta.LastUsed.IsZero() {
+		fmt.Fprintf(stderr, "simpool: shut down %s (%s): nothing holds it\n", label, meta.UDID)
+	} else {
+		fmt.Fprintf(stderr, "simpool: shut down %s (%s): nothing holds it, last used %s ago\n", label, meta.UDID, roundAge(free))
+	}
 	return true
 }
 
@@ -71,21 +107,29 @@ const bootedOnPurposeMode = "preboot"
 
 // shutdownReleasedSlot is shutdownIfOwnerless for the moment a session
 // hands s back, with its flock still held, so nobody can be handed the slot
-// halfway. With another process waiting for a slot of the group the slot is
-// about to be taken, and is left booted for it.
+// halfway. Only with a grace of 0: otherwise the slot stays booted for the
+// next consumer and a later sweep shuts it down. With another process
+// waiting for a slot of the group the slot is about to be taken, and is
+// left booted for it.
 func shutdownReleasedSlot(s *pool.Slot, stderr io.Writer) {
-	if pool.HasLiveWaiter(s.GroupDir) {
+	if releaseGrace() > 0 || pool.HasLiveWaiter(s.GroupDir) {
 		return
 	}
 	shutdownIfOwnerless(s.Root, s.Dir, s.Number, stderr)
 }
 
 // shutdownReleasedLease is shutdownReleasedSlot for a slot whose lease was
-// just dropped by `simpool release`, which holds no flock of its own.
+// just dropped by `simpool release`, which holds no flock of its own. With a
+// grace it stamps the release as the slot's last use instead, so the grace
+// runs from now and not from when the lease was taken.
 func shutdownReleasedLease(root, dir string, stderr io.Writer) {
 	groupDir := filepath.Dir(dir)
 	n, ok := pool.SlotNumberOf(dir)
-	if !ok || pool.HasLiveWaiter(groupDir) {
+	if !ok {
+		return
+	}
+	grace := releaseGrace()
+	if grace == 0 && pool.HasLiveWaiter(groupDir) {
 		return
 	}
 	lock, err := pool.LockExistingSlot(groupDir, dir)
@@ -93,12 +137,19 @@ func shutdownReleasedLease(root, dir string, stderr io.Writer) {
 		return
 	}
 	defer lock.Release()
+	if grace > 0 {
+		meta := pool.ReadMeta(dir)
+		meta.LastUsed = time.Now()
+		_ = pool.WriteMeta(dir, meta)
+		return
+	}
 	shutdownIfOwnerless(root, dir, n, stderr)
 }
 
-// sweepOwnerless shuts down every simulator of the pool that nobody holds:
-// the ones a session that died left booted, whose flock the kernel already
-// released. One device listing serves the whole pass.
+// sweepOwnerless shuts down every simulator of the pool that nobody has held
+// for the release grace: the ones handed back that long ago, and the ones a
+// session that died left booted, whose flock the kernel already released.
+// One device listing serves the whole pass.
 func sweepOwnerless(root string, stderr io.Writer) {
 	if keepBooted() {
 		return

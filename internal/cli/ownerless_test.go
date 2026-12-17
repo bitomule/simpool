@@ -42,6 +42,7 @@ func twoHeldSlots(t *testing.T) (*idleFakes, string, []*pool.Slot) {
 }
 
 func TestReleaseAll_ShutsDownTheSlotItHandsBackAndNotOneStillInUse(t *testing.T) {
+	t.Setenv(EnvReleaseGrace, "0")
 	f, _, slots := twoHeldSlots(t)
 	released, inUse := slots[0], slots[1]
 
@@ -62,6 +63,7 @@ func TestReleaseAll_ShutsDownTheSlotItHandsBackAndNotOneStillInUse(t *testing.T)
 }
 
 func TestReleaseAll_LeavesTheSimulatorBootedWhenAnotherProcessWaitsForThatGroup(t *testing.T) {
+	t.Setenv(EnvReleaseGrace, "0")
 	f, _, slots := twoHeldSlots(t)
 	waiter := filepath.Join(slots[0].GroupDir, "waiting."+strconv.Itoa(os.Getppid()))
 	if err := os.WriteFile(waiter, nil, 0o644); err != nil {
@@ -76,6 +78,7 @@ func TestReleaseAll_LeavesTheSimulatorBootedWhenAnotherProcessWaitsForThatGroup(
 }
 
 func TestReleaseAll_IgnoresAWaiterThatIsDead(t *testing.T) {
+	t.Setenv(EnvReleaseGrace, "0")
 	f, _, slots := twoHeldSlots(t)
 	waiter := filepath.Join(slots[0].GroupDir, "waiting.2147483646")
 	if err := os.WriteFile(waiter, nil, 0o644); err != nil {
@@ -230,6 +233,7 @@ func TestSweepOwnerless_ShutsDownTheOrphanedSlotAndNotTheHeldOne(t *testing.T) {
 	f, root, slots := twoHeldSlots(t)
 	orphan, held := slots[0], slots[1]
 	orphan.Release()
+	lastUsedAgo(t, orphan.Dir, 2*DefaultReleaseGrace)
 
 	var stderr bytes.Buffer
 	sweepOwnerless(root, &stderr)
@@ -245,6 +249,7 @@ func TestSweepOwnerless_ShutsDownTheOrphanedSlotAndNotTheHeldOne(t *testing.T) {
 func TestSweepOwnerless_LeavesAGroupAloneWhileSomebodyWaitsForIt(t *testing.T) {
 	f, root, slots := twoHeldSlots(t)
 	slots[0].Release()
+	lastUsedAgo(t, slots[0].Dir, 2*DefaultReleaseGrace)
 	waiter := filepath.Join(slots[1].GroupDir, "waiting."+strconv.Itoa(os.Getppid()))
 	if err := os.WriteFile(waiter, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -260,6 +265,7 @@ func TestSweepOwnerless_LeavesAGroupAloneWhileSomebodyWaitsForIt(t *testing.T) {
 func TestRunStatus_ShutsDownASlotNobodyHoldsBeforeListingIt(t *testing.T) {
 	f, root, slots := twoHeldSlots(t)
 	slots[0].Release()
+	lastUsedAgo(t, slots[0].Dir, 2*DefaultReleaseGrace)
 	t.Setenv(pool.EnvPoolHome, root)
 
 	var stdout, stderr bytes.Buffer
@@ -297,6 +303,7 @@ func TestWarmFloor_MarksTheSlotItBootsSoNothingShutsItDownAgain(t *testing.T) {
 }
 
 func TestRunRelease_ShutsDownTheSlotWhoseLeaseItDropped(t *testing.T) {
+	t.Setenv(EnvReleaseGrace, "0")
 	f, root, dir, udid := coldPoolSlot(t, time.Hour)
 	installBootedState(t, root)
 	if err := pool.WriteLease(dir, pool.Lease{Key: "agent", ExpiresAt: time.Now().Add(5 * time.Minute)}); err != nil {
@@ -315,6 +322,7 @@ func TestRunRelease_ShutsDownTheSlotWhoseLeaseItDropped(t *testing.T) {
 }
 
 func TestRunRelease_LeavesTheSlotBootedWhenAnotherProcessWaitsForThatGroup(t *testing.T) {
+	t.Setenv(EnvReleaseGrace, "0")
 	f, root, dir, _ := coldPoolSlot(t, time.Hour)
 	installBootedState(t, root)
 	if err := pool.WriteLease(dir, pool.Lease{Key: "agent", ExpiresAt: time.Now().Add(5 * time.Minute)}); err != nil {
@@ -336,13 +344,14 @@ func TestRunRelease_LeavesTheSlotBootedWhenAnotherProcessWaitsForThatGroup(t *te
 func TestRunPreboot_ShutsDownASlotNobodyHoldsAndKeepsWhatItWarms(t *testing.T) {
 	f, root, slots := twoHeldSlots(t)
 	slots[0].Release()
+	lastUsedAgo(t, slots[0].Dir, 2*DefaultReleaseGrace)
 	t.Setenv(pool.EnvPoolHome, root)
 	origProvision := provisionForPreboot
 	t.Cleanup(func() { provisionForPreboot = origProvision })
 	provisionForPreboot = func(*pool.Slot, string, string, string) error { return nil }
 
 	var stdout, stderr bytes.Buffer
-	if code := RunPreboot([]string{"--device", "TestDevice", "--os", "1.0", "--max", "3"}, &stdout, &stderr); code != 0 {
+	if code := RunPreboot([]string{"--device", "OtherDevice", "--os", "1.0", "--max", "3"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("preboot exited %d: %s", code, stderr.String())
 	}
 
@@ -354,6 +363,7 @@ func TestRunPreboot_ShutsDownASlotNobodyHoldsAndKeepsWhatItWarms(t *testing.T) {
 func TestAcquireAndProvision_ShutsDownASlotNobodyHoldsOnItsWayIn(t *testing.T) {
 	f, root, slots := twoHeldSlots(t)
 	slots[0].Release()
+	lastUsedAgo(t, slots[0].Dir, 2*DefaultReleaseGrace)
 	t.Setenv(pool.EnvPoolHome, root)
 	origProvision := provisionForAcquire
 	t.Cleanup(func() { provisionForAcquire = origProvision })
@@ -377,6 +387,7 @@ func TestAcquireAndProvision_ShutsDownASlotNobodyHoldsOnItsWayIn(t *testing.T) {
 }
 
 func TestReleaseAll_LeavesTheSimulatorBootedWhenKeepBootedIsSet(t *testing.T) {
+	t.Setenv(EnvReleaseGrace, "0")
 	t.Setenv(EnvKeepBooted, "1")
 	f, _, slots := twoHeldSlots(t)
 
@@ -391,6 +402,7 @@ func TestSweepOwnerless_LeavesTheOrphanedSlotBootedWhenKeepBootedIsSet(t *testin
 	t.Setenv(EnvKeepBooted, "1")
 	f, root, slots := twoHeldSlots(t)
 	slots[0].Release()
+	lastUsedAgo(t, slots[0].Dir, 2*DefaultReleaseGrace)
 
 	var stderr bytes.Buffer
 	sweepOwnerless(root, &stderr)
@@ -401,6 +413,7 @@ func TestSweepOwnerless_LeavesTheOrphanedSlotBootedWhenKeepBootedIsSet(t *testin
 }
 
 func TestReleaseAll_ShutsDownWhenKeepBootedIsNotExactlyOne(t *testing.T) {
+	t.Setenv(EnvReleaseGrace, "0")
 	t.Setenv(EnvKeepBooted, "0")
 	f, _, slots := twoHeldSlots(t)
 
@@ -408,5 +421,96 @@ func TestReleaseAll_ShutsDownWhenKeepBootedIsNotExactlyOne(t *testing.T) {
 
 	if len(f.shut) != 1 {
 		t.Fatalf("only %s=1 keeps simulators booted, shut=%v", EnvKeepBooted, f.shut)
+	}
+}
+
+// lastUsedAgo moves dir's last use d into the past, as if it had been handed
+// back that long ago.
+func lastUsedAgo(t *testing.T, dir string, d time.Duration) {
+	t.Helper()
+	meta := pool.ReadMeta(dir)
+	meta.LastUsed = time.Now().Add(-d)
+	if err := pool.WriteMeta(dir, meta); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReleaseAll_LeavesTheSimulatorBootedForTheNextConsumerDuringTheGrace(t *testing.T) {
+	f, _, slots := twoHeldSlots(t)
+	lastUsedAgo(t, slots[0].Dir, time.Hour)
+
+	releaseAll([]*pool.Slot{slots[0]})
+
+	if len(f.shut) != 0 {
+		t.Fatalf("a slot handed back stays booted for the release grace, however long it was held, shut=%v", f.shut)
+	}
+	if free := time.Since(pool.ReadMeta(slots[0].Dir).LastUsed); free > time.Minute {
+		t.Fatalf("the hand-back must count as the slot's last use, so the grace runs from it; last use %s ago", free)
+	}
+}
+
+func TestSweepOwnerless_ShutsDownOnlyTheSlotFreeForLongerThanTheGrace(t *testing.T) {
+	f, root, slots := twoHeldSlots(t)
+	slots[0].Release()
+	slots[1].Release()
+	lastUsedAgo(t, slots[0].Dir, DefaultReleaseGrace+time.Second)
+	lastUsedAgo(t, slots[1].Dir, DefaultReleaseGrace-10*time.Second)
+
+	var stderr bytes.Buffer
+	sweepOwnerless(root, &stderr)
+
+	if len(f.shut) != 1 || f.shut[0] != "held-udid-0" {
+		t.Fatalf("only the slot free for longer than %s is shut down, shut=%v\n%s", DefaultReleaseGrace, f.shut, stderr.String())
+	}
+}
+
+func TestSweepOwnerless_UsesTheGraceFromTheEnvironment(t *testing.T) {
+	t.Setenv(EnvReleaseGrace, "5m")
+	f, root, slots := twoHeldSlots(t)
+	slots[0].Release()
+	lastUsedAgo(t, slots[0].Dir, 2*time.Minute)
+
+	sweepOwnerless(root, &bytes.Buffer{})
+
+	if len(f.shut) != 0 {
+		t.Fatalf("with %s=5m a slot free for 2m stays booted, shut=%v", EnvReleaseGrace, f.shut)
+	}
+}
+
+func TestRunRelease_LeavesTheSlotBootedAndStartsTheGraceFromTheRelease(t *testing.T) {
+	f, root, dir, _ := coldPoolSlot(t, time.Hour)
+	installBootedState(t, root)
+	if err := pool.WriteLease(dir, pool.Lease{Key: "agent", ExpiresAt: time.Now().Add(5 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(pool.EnvPoolHome, root)
+
+	var stdout, stderr bytes.Buffer
+	if code := RunRelease([]string{"--key", "agent"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("release exited %d: %s", code, stderr.String())
+	}
+
+	if len(f.shut) != 0 {
+		t.Fatalf("a dropped lease leaves its simulator booted for the release grace, shut=%v\n%s", f.shut, stderr.String())
+	}
+	if free := time.Since(pool.ReadMeta(dir).LastUsed); free > time.Minute {
+		t.Fatalf("the grace must run from the release, not from when the lease was taken an hour ago; last use %s ago", free)
+	}
+}
+
+func TestReleaseGrace_ReadsMinutesOrADurationAndIgnoresATypo(t *testing.T) {
+	cases := map[string]time.Duration{
+		"":     DefaultReleaseGrace,
+		"0":    0,
+		"90s":  90 * time.Second,
+		"2":    2 * time.Minute,
+		"1min": DefaultReleaseGrace,
+		"-5s":  DefaultReleaseGrace,
+	}
+	for v, want := range cases {
+		t.Setenv(EnvReleaseGrace, v)
+		if got := releaseGrace(); got != want {
+			t.Errorf("%s=%q: got %s, want %s", EnvReleaseGrace, v, got, want)
+		}
 	}
 }

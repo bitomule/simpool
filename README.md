@@ -136,6 +136,14 @@ booted with no holder — four of them idle for 25 to 46 hours — 24 GB of
 swap in use and the disk down to 0.1 GB free. One pass of the service took
 swap back to 8.8 GB.
 
+Without Homebrew, `simpool setup` writes that LaunchAgent for you
+(`~/Library/LaunchAgents/com.simpool.reap.plist`, running the binary you ran it
+from): `--dry-run` lists every step and changes nothing, `--replace` overwrites
+a file setup did not write, and every file it writes is recorded in
+`setup-manifest.json` in the pool root. `simpool undo` restores or removes
+exactly those files, and leaves alone any that changed since (`--dry-run` shows
+what it would do). Neither runs `launchctl`; setup prints the load command.
+
 It is a service you start rather than something `brew install` sets up on
 its own: putting something on a machine that runs on login is a decision to
 make explicitly. Adjust the flags, or run it under a non-Homebrew install,
@@ -682,6 +690,12 @@ disables it. The threshold comes from the same nine measurements as the
 free, 7 of 7 that died started below — and is deliberately not stricter than
 it: warming is speculative, so skipping it costs nothing, while this is real
 demand and declining costs a queue.
+
+The same branch, and `reap --warm`, also decline while the compressor holds a
+quarter of the RAM or more (fixed, no override): macOS keeps reporting normal
+memory pressure at 24 GB compressed on a 64 GB Mac, so free memory alone does
+not see it coming. Like the floor, it only declines where a resident slot can be
+waited for, and a group with nothing resident still boots.
 
 **Why only that branch.** A memory floor can only ever *decline*. A slot cap
 can *queue* — the work waits and then runs. A floor over acquisition as a
@@ -2133,7 +2147,11 @@ Two layers:
 go test ./...
 ```
 
-Fast, no simulators. This is where the load-bearing correctness proofs
+Fast, no simulators. `internal/simctl/simctltest` is a fake `xcrun simctl`
+for the error paths: `simctltest.Install(t)` keeps simulators in a JSON file,
+logs every call, and `FailOn("create", simctltest.Failure{Message: "..."})`
+makes a command fail on purpose (`Skip` lets the first calls through, `Times`
+bounds the failures). This is where the load-bearing correctness proofs
 live — each spawns **real, separate OS processes** (the standard Go
 re-exec trick, `internal/pool/lock_test.go` and `slot_test.go`) because a
 single-process test cannot demonstrate flock exclusivity or "the kernel

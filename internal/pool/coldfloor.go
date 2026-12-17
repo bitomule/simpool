@@ -89,6 +89,11 @@ func coldBootFloor(fallbacks, needed int) string {
 	if fallbacks < needed {
 		return ""
 	}
+	if compressed, ok := CompressedMemoryFraction(); ok && compressed >= MaxCompressedFraction {
+		return fmt.Sprintf(
+			"not adding a simulator: %.0f%% of memory is compressed, at or above the %.0f%% ceiling — waiting for one of the %d resident slot(s) instead",
+			compressed*100, MaxCompressedFraction*100, fallbacks)
+	}
 	free, ok := FreeMemoryFraction()
 	if !ok {
 		return ""

@@ -90,6 +90,16 @@ Usage:
   simpool doctor
       Check pool coherence. Exits non-zero if anything looks wrong.
 
+  simpool setup [--dry-run] [--replace] [--bin PATH] [--agents-dir DIR]
+      Install the LaunchAgent that runs 'reap' every minute, for a simpool
+      that is not run by 'brew services'. --dry-run lists every step and
+      changes nothing. Every file written is recorded in a manifest in the
+      pool root. Never runs launchctl: it prints the command to load it.
+
+  simpool undo [--dry-run]
+      Reverse what setup recorded: restore or remove each file it wrote, and
+      leave alone one that changed since.
+
   simpool version [--short]
       Print this binary's version, commit, Go version and platform.
       Worth asking when a pool is shared: versions disagree about
@@ -122,6 +132,10 @@ func main() {
 		code = cli.RunReap(rest, os.Stdout, os.Stderr)
 	case "doctor":
 		code = cli.RunDoctor(rest, os.Stdout, os.Stderr)
+	case "setup":
+		code = cli.RunSetup(rest, os.Stdout, os.Stderr)
+	case "undo":
+		code = cli.RunUndo(rest, os.Stdout, os.Stderr)
 	case "version", "--version", "-version":
 		code = cli.RunVersion(rest, os.Stdout, os.Stderr)
 	case "-h", "--help", "help":

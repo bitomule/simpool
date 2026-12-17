@@ -168,6 +168,10 @@ func enforceWarmFloor(root, groupDir string, warmCap int, dryRun bool, stdout, s
 		return
 	}
 
+	if compressed, known := pool.CompressedMemoryFraction(); known && compressed >= pool.MaxCompressedFraction {
+		fmt.Fprintf(stdout, "WARM  %s  not warming %d slot(s): %.0f%% of memory is compressed, at or above the %.0f%% ceiling\n", group, missing, compressed*100, pool.MaxCompressedFraction*100)
+		return
+	}
 	free, ok := pool.FreeMemoryFraction()
 	if !ok {
 		fmt.Fprintf(stdout, "WARM  %s  not warming %d slot(s): could not read free memory, and warming is speculative work — never done on an unverified machine state\n", group, missing)

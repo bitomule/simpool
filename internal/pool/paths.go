@@ -40,20 +40,27 @@ const EnvPoolHome = "SIMPOOL_HOME"
 // while reading like protection. Please do not reintroduce it: if a pool
 // root ever does need refusing, measure the reason first.
 func Root() (string, error) {
-	root := ""
-	if override := os.Getenv(EnvPoolHome); override != "" {
-		root = override
-	} else {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		root = filepath.Join(home, "Library", "Developer", "SimPool")
+	root, err := RootPath()
+	if err != nil {
+		return "", err
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", err
 	}
 	return root, nil
+}
+
+// RootPath is Root without creating the directory, for callers that must not
+// touch the disk (a dry run).
+func RootPath() (string, error) {
+	if override := os.Getenv(EnvPoolHome); override != "" {
+		return override, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "Library", "Developer", "SimPool"), nil
 }
 
 type poolPathError string

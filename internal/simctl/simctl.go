@@ -522,6 +522,14 @@ var runContext = func(ctx context.Context, args ...string) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
+// UseRunner redirects every xcrun call to fn and returns the function that puts
+// the previous one back. It is how simctltest swaps in a fake simulator host.
+func UseRunner(fn func(ctx context.Context, args ...string) ([]byte, error)) (restore func()) {
+	previous := runContext
+	runContext = fn
+	return func() { runContext = previous }
+}
+
 // run invokes `xcrun simctl <args...>`, bounded by simctlTimeout() so a
 // wedged CoreSimulator process can never hang the caller indefinitely (see
 // DefaultSimctlTimeout). The command line is always named in the returned

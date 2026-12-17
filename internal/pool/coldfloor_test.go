@@ -27,6 +27,14 @@ func stubFreeMemory(t *testing.T, fraction float64, ok bool) {
 	t.Cleanup(func() { FreeMemoryFraction = prev })
 }
 
+// stubCompressedMemory replaces the compressed-memory measurement for one test.
+func stubCompressedMemory(t *testing.T, fraction float64, ok bool) {
+	t.Helper()
+	prev := CompressedMemoryFraction
+	CompressedMemoryFraction = func() (float64, bool) { return fraction, ok }
+	t.Cleanup(func() { CompressedMemoryFraction = prev })
+}
+
 // countSlotDirs is the only thing that proves a boot did or did not happen at
 // this layer: AcquireSlots is pure filesystem bookkeeping, and a new slot
 // DIRECTORY is exactly the commitment that EnsureProvisioned later turns into
@@ -240,5 +248,57 @@ func TestFreeMemoryFraction_ReadsTheRealMachine(t *testing.T) {
 	}
 	if got <= 0 || got > 1 {
 		t.Fatalf("free memory fraction %v is not a fraction — the floors would misjudge every pass", got)
+	}
+}
+
+// macOS keeps reporting normal pressure and plenty of reclaimable memory while
+// a quarter of the RAM sits compressed, so free memory alone admits the boot.
+func TestColdFloor_AQuarterOfMemoryCompressedWaitsInsteadOfBooting(t *testing.T) {
+	stubFreeMemory(t, 0.90, true)
+	stubCompressedMemory(t, 0.25, true)
+	root := t.TempDir()
+	groupDir := seedSlotDirs(t, root, "TestDevice", "1.0", 1)
+	holdSlot(t, groupDir, 0)
+
+	_, err := AcquireSlots(root, "TestDevice", "1.0", 1, 3, 100*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "compressed") {
+		t.Fatalf("a quarter of memory compressed must decline the new slot, got: %v", err)
+	}
+	if got := countSlotDirs(t, groupDir); got != 1 {
+		t.Errorf("no slot may be added while memory is that compressed, group has %d", got)
+	}
+}
+
+func TestColdFloor_JustUnderTheCompressedCeilingStillGrowsTheGroup(t *testing.T) {
+	stubFreeMemory(t, 0.90, true)
+	stubCompressedMemory(t, 0.249, true)
+	root := t.TempDir()
+	groupDir := seedSlotDirs(t, root, "TestDevice", "1.0", 1)
+	holdSlot(t, groupDir, 0)
+
+	slots, err := AcquireSlots(root, "TestDevice", "1.0", 1, 3, 2*time.Second)
+	if err != nil {
+		t.Fatalf("below the ceiling must still add a slot: %v", err)
+	}
+	defer slots[0].Release()
+}
+
+func TestColdFloor_CompressedMemoryNeverDeclinesAColdGroup(t *testing.T) {
+	stubFreeMemory(t, 0.90, true)
+	stubCompressedMemory(t, 0.60, true)
+	root := t.TempDir()
+
+	slots, err := AcquireSlots(root, "TestDevice", "1.0", 1, 3, 2*time.Second)
+	if err != nil {
+		t.Fatalf("a group with nothing to wait for must boot however compressed memory is: %v", err)
+	}
+	defer slots[0].Release()
+}
+
+func TestParseVMStatReadsTheCompressor(t *testing.T) {
+	out := "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                               100.\nPages occupied by compressor:            400.\n"
+	pages, size, _, ok := parseVMStat(out, 1)
+	if !ok || size != 16384 || pages["Pages occupied by compressor"] != 400 {
+		t.Fatalf("parsed %v page size %v", pages, size)
 	}
 }

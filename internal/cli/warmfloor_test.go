@@ -41,6 +41,14 @@ func withFreeMemory(t *testing.T, fraction float64, ok bool) {
 	orig := pool.FreeMemoryFraction
 	t.Cleanup(func() { pool.FreeMemoryFraction = orig })
 	pool.FreeMemoryFraction = func() (float64, bool) { return fraction, ok }
+	withCompressedMemory(t, 0.05)
+}
+
+func withCompressedMemory(t *testing.T, fraction float64) {
+	t.Helper()
+	orig := pool.CompressedMemoryFraction
+	t.Cleanup(func() { pool.CompressedMemoryFraction = orig })
+	pool.CompressedMemoryFraction = func() (float64, bool) { return fraction, true }
 }
 
 // recordBoots captures which UDIDs the floor decides to boot.
@@ -180,6 +188,21 @@ func TestEnforceWarmFloor_RefusesWhenMemoryIsTight(t *testing.T) {
 	}
 }
 
+func TestEnforceWarmFloor_RefusesWhenAQuarterOfMemoryIsCompressed(t *testing.T) {
+	root := t.TempDir()
+	groupDir, _ := warmFloorPool(t, root, map[int]string{0: "Shutdown", 1: "Shutdown"}, nil)
+	withFreeMemory(t, 0.90, true)
+	withCompressedMemory(t, 0.25)
+	booted := recordBoots(t)
+
+	var stdout, stderr bytes.Buffer
+	enforceWarmFloor(root, groupDir, 2, false, &stdout, &stderr)
+
+	if len(*booted) != 0 || !strings.Contains(stdout.String(), "compressed") {
+		t.Fatalf("compressed memory must stop warming and say why; booted %v, got:\n%s", *booted, stdout.String())
+	}
+}
+
 // TestEnforceWarmFloor_RefusesWhenMemoryIsUnknowable applies this codebase's
 // uniform rule for a check that could not complete: never read it as
 // permission. An unreadable machine state is not a green light for
@@ -211,6 +234,7 @@ func TestEnforceWarmFloor_StopsWhenMemoryRunsDownMidPass(t *testing.T) {
 	groupDir, _ := warmFloorPool(t, root, map[int]string{0: "Shutdown", 1: "Shutdown", 2: "Shutdown"}, nil)
 
 	// Comfortable to begin with, tight after the first boot.
+	withCompressedMemory(t, 0.05)
 	var mu sync.Mutex
 	calls := 0
 	orig := pool.FreeMemoryFraction

@@ -29,5 +29,6 @@ import (
 // two real processes racing for slots from being arbitrated by memory.
 func TestMain(m *testing.M) {
 	FreeMemoryFraction = func() (float64, bool) { return 0.90, true }
+	CompressedMemoryFraction = func() (float64, bool) { return 0.05, true }
 	os.Exit(m.Run())
 }

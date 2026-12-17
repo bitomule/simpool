@@ -114,6 +114,12 @@ func RunReap(args []string, stdout, stderr io.Writer) int {
 		slotScrub, slotPurge = 0, 0
 	}
 
+	// Every pass, so on a machine running the service a simulator handed
+	// back is shut down within a minute of the release grace, not --cold.
+	if !*dryRun {
+		sweepOwnerless(root, stderr)
+	}
+
 	restoreFind := snapshotDevices()
 	for _, groupDir := range groups {
 		var kept map[int]bool

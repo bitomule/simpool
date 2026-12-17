@@ -127,7 +127,7 @@ deleting the excess simulators. Logs to `/tmp/simpool-reap.log` (a
 minute's pass logs only what it did); stop with `brew services stop
 simpool`.
 
-This is not optional housekeeping. A slot is shut down when its holder hands
+This is not optional housekeeping. A slot is shut down a minute after its holder hands
 it back (see [Idle shutdown](#idle-shutdown-five-minutes-and-no-warm-pool)),
 but expired leases, disk reclaim and leftovers of other tools are only
 cleaned by the schedule. Left unscheduled
@@ -764,22 +764,33 @@ half-hour cadence, and a pass without them lists the device set once
 instead of once per slot, which is what made it cheap enough to run every
 minute.
 
-**Without waiting for the schedule.** A slot nobody holds is also shut down
-the moment that becomes true, with no timer:
+**Release grace.** A slot nobody holds is shut down once it has been free
+for the release grace, 60 seconds by default:
 
-- a `with`/`acquire` hands its slot back, or `simpool release` drops a lease;
-- `with`, `acquire`, `lease`, `preboot` or `status` find a slot that a session
-  which died left booted.
+- a `with`/`acquire` handing its slot back, or `simpool release` dropping a
+  lease, shuts nothing down and records the release as the slot's last use;
+- `with`, `acquire`, `lease`, `preboot`, `status` and every `reap` shut down
+  the slots nobody has held for longer than the grace, including the ones a
+  session that died left booted.
+
+With the service running every minute, a simulator handed back is shut down
+60 to 120 seconds later. The grace exists for consecutive Bazel test
+targets: with fewer parallel test actions than slots nobody ever waits, and
+shutting down on hand-back made every target pay a shutdown and a cold boot
+(about 14s each on a CI runner with three test actions at once). Already
+built targets follow each other within seconds, so the next `with` takes the
+booted slot, most recently used first. Change it with
+`SIMPOOL_RELEASE_GRACE` (`90s`, `2m`; a bare number is minutes). `0` shuts a
+slot down the moment it is handed back, as 0.37 did.
 
 "Nobody holds it" means: flock free, no `lease.json` at all (an expired one
 stays with `--cold`), not quarantined, the device carries the slot's own
 name, and it was not booted on purpose by `preboot` or `--warm`. While
 another process waits for a slot of the group (`waiting.<pid>` in the group
-directory) nothing in it is shut down: the slot is about to be taken. The
-price is that back-to-back `with` runs with nobody queued now pay a cold boot.
-It only ever shuts down. `--cold` remains for expired leases.
+directory) nothing in it is shut down: the slot is about to be taken. It
+only ever shuts down. `--cold` remains for expired leases.
 
-**Keeping simulators booted.** `SIMPOOL_KEEP_BOOTED=1` turns both shutdowns above off: a slot handed back, or found without a holder, stays booted. Use it where memory is not the constraint, for example a CI runner that is thrown away after the build, so consecutive `with` runs (one per Bazel test target) reuse a booted simulator instead of paying the cold boot each time. It does not change the scheduled `reap --cold`, which only runs where somebody installed it.
+**Keeping simulators booted.** `SIMPOOL_KEEP_BOOTED=1` turns the release grace off entirely: a slot handed back, or found without a holder, stays booted however long it is free. The grace already covers consecutive test targets, so this is only for a machine that wants every simulator kept up. It does not change the scheduled `reap --cold`, which only runs where somebody installed it.
 
 **What it never does.** It never touches a slot whose flock is held or that
 has a live lease, never deletes a simulator (it only calls `simctl

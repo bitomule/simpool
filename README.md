@@ -415,9 +415,19 @@ flight) is not a number measured here yet. `SIMPOOL_MAX_SLOTS` still wins
 over both defaults.
 
 The overrides persist across reboot on iOS 18.5+, so a slot pays for this
-exactly once in its life: measured at 1m18s for a slot's first
-provisioning, against 1.5s for every acquisition after it, which finds the
-overrides already in place and reboots nothing. Runtimes older than that
+exactly once in its life: measured at 51s for a slot's first
+provisioning (1m18s before simslim v0.18.0), against 1.5s for every
+acquisition after it, which finds the overrides already in place and
+reboots nothing.
+
+The simulator is created shut down, so simslim v0.18.0 writes the overrides
+before its first boot: a new slot is born slim and boots once, instead of
+booting stock, rebooting and keeping the data the stock boot generated.
+Measured with `simpool lease` on a fresh pool (iPhone 17 Pro, iOS 26.3, no
+apps, one measurement), a new slot took 339 MB on disk after that first
+boot and 379 MB after being booted again for 60s, against 749 MB with
+simslim v0.8.0. Slots created before the upgrade keep what they already
+hold until `--cold` / `--scrub` reclaim it or `--purge` deletes them. Runtimes older than that
 cannot persist them, and are reported as an error rather than silently
 slimmed for one boot — a pool whose capacity maths assumes slim slots must
 not quietly be handing out stock ones.
@@ -2125,7 +2135,7 @@ Go dependency:
 
 | | |
 |---|---|
-| **[simslim](https://github.com/MobAI-App/simslim)** | MIT, © 2026 Interlap |
+| **[simslim](https://github.com/MobAI-App/simslim)** v0.18.0 | MIT, © 2026 Interlap |
 | Used for | reading and writing a simulator's launchd disable overrides ([slim slots](#slim-slots-why-the-cap-is-6-and-not-3)), and measuring and deleting a simulator's regenerable on-disk data ([`reap --scrub`](#recycling)) |
 | Why not reimplement it | the daemon allowlist is ~170 launchd labels grouped into categories with their own downsides, kept current against new iOS runtimes by people who do that full time. Vendoring a stale copy of that list would be worse than depending on a maintained one |
 

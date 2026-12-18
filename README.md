@@ -2135,7 +2135,7 @@ Go dependency:
 
 | | |
 |---|---|
-| **[simslim](https://github.com/MobAI-App/simslim)** | MIT, © 2026 Interlap |
+| **[simslim](https://github.com/MobAI-App/simslim)** v0.18.0 | MIT, © 2026 Interlap |
 | Used for | reading and writing a simulator's launchd disable overrides ([slim slots](#slim-slots-why-the-cap-is-6-and-not-3)), and measuring and deleting a simulator's regenerable on-disk data ([`reap --scrub`](#recycling)) |
 | Why not reimplement it | the daemon allowlist is ~170 launchd labels grouped into categories with their own downsides, kept current against new iOS runtimes by people who do that full time. Vendoring a stale copy of that list would be worse than depending on a maintained one |
 
